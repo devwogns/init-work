@@ -63,15 +63,20 @@ SUB_AGENT_POLICY: Final = (
     "이를 참조하는 `CLAUDE.md`에 두며 두 파일은 커밋하지 않는다."
 )
 
+TRUNK_BRANCHES: Final = frozenset(
+    {"main", "master", "develop", "development", "dev", "trunk"},
+)
+BRANCH_DATE_PREFIX: Final = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|\d{6,8})-")
+
 TemplateKind = Literal["global", "sub"]
 PlacementMode = Literal["auto", "manual"]
+SlugSource = Literal["option", "branch"]
 
 
 class TaskArguments(BaseModel):
     model_config = ConfigDict(frozen=True, str_strip_whitespace=True)
 
     task_name: Annotated[str, Field(min_length=1)]
-    task_slug: Annotated[str, Field(pattern=SLUG_PATTERN)]
     task_summary: Annotated[str, Field(min_length=1)]
     start_name: Annotated[str, Field(min_length=1)]
     reference_paths: Annotated[str, Field(min_length=1)]
@@ -214,6 +219,14 @@ def current_branch(repo_root: Path) -> str | None:
     return head.stdout.strip() or None
 
 
+def branch_slug(branch: str | None) -> str | None:
+    if branch is None or branch.casefold() in TRUNK_BRANCHES:
+        return None
+    leaf = BRANCH_DATE_PREFIX.sub("", branch.rsplit("/", 1)[-1].casefold())
+    leaf = re.sub(r"[^a-z0-9]+", "-", leaf).strip("-")
+    return leaf if re.fullmatch(SLUG_PATTERN, leaf) else None
+
+
 def git_user_name(directory: Path) -> str | None:
     name = _git("config", "--get", "user.name", cwd=directory)
     if name.returncode != 0:
@@ -276,6 +289,8 @@ class Placement:
     conflicts: tuple[str, ...]
     branch: str | None
     git_user_name: str | None
+    slug: str | None
+    slug_source: SlugSource | None
 
     def fingerprint(self) -> str:
         material = json.dumps(
@@ -309,6 +324,8 @@ class Placement:
             "conflicts": list(self.conflicts),
             "branch": self.branch,
             "git_user_name": self.git_user_name,
+            "slug": self.slug,
+            "slug_source": self.slug_source,
             "fingerprint": self.fingerprint(),
         }
 
@@ -568,6 +585,8 @@ def _assemble_placement(
     mode: PlacementMode,
     destination: Path,
     home: Path,
+    slug: str | None,
+    slug_source: SlugSource | None,
 ) -> Placement:
     anchor, missing = _existing_directory_anchor(destination)
     probe = probe_repository(anchor)
@@ -666,6 +685,8 @@ def _assemble_placement(
         conflicts=conflicts,
         branch=None if probe is None else current_branch(probe.root),
         git_user_name=git_user_name(anchor if probe is None else probe.root),
+        slug=slug,
+        slug_source=slug_source,
     )
 
 
@@ -673,28 +694,58 @@ def resolve_placement(
     *,
     run_dir: Path,
     target: str | None,
-    slug: str,
+    slug: str | None,
     now: datetime,
     home: Path,
 ) -> Placement:
+    source: SlugSource | None = None if slug is None else "option"
     if target is not None:
         destination = normalize_target(target, run_dir)
         if any(part.casefold() == ".git" for part in destination.parts):
             raise TaskCreationError(detail=f"target is inside Git metadata: {destination}")
-        return _assemble_placement(mode="manual", destination=destination, home=home)
+        return _assemble_placement(
+            mode="manual",
+            destination=destination,
+            home=home,
+            slug=slug,
+            slug_source=source,
+        )
     if not run_dir.is_dir():
         raise TaskCreationError(detail=f"run directory does not exist: {run_dir}")
     probe = probe_repository(run_dir)
     if probe is None:
-        return _assemble_placement(mode="auto", destination=run_dir, home=home)
+        return _assemble_placement(
+            mode="auto",
+            destination=run_dir,
+            home=home,
+            slug=slug,
+            slug_source=source,
+        )
     if any(os.path.lexists(probe.root / name) for name in LOCAL_INSTRUCTION_PATHS):
+        if slug is None:
+            slug, source = branch_slug(current_branch(probe.root)), "branch"
+        if slug is None:
+            raise TaskCreationError(
+                detail=(
+                    "task slug is required: pass --task-slug, because the current "
+                    "branch gives no usable folder name"
+                ),
+            )
         folder = f"{now.astimezone(KOREA_TIMEZONE):%Y-%m-%d}-{slug}"
         return _assemble_placement(
             mode="auto",
             destination=probe.root / "docs" / folder,
             home=home,
+            slug=slug,
+            slug_source=source,
         )
-    return _assemble_placement(mode="auto", destination=probe.root, home=home)
+    return _assemble_placement(
+        mode="auto",
+        destination=probe.root,
+        home=home,
+        slug=slug,
+        slug_source=source,
+    )
 
 
 def build_replacements(
@@ -895,7 +946,7 @@ def create_task(
 
 
 def main(
-    task_slug: Annotated[str, typer.Option()],
+    task_slug: Annotated[str | None, typer.Option()] = None,
     task_name: Annotated[str | None, typer.Option()] = None,
     task_summary: Annotated[str | None, typer.Option()] = None,
     start_name: Annotated[str | None, typer.Option()] = None,
@@ -910,7 +961,7 @@ def main(
     source = template_dir or Path(__file__).parents[1] / "assets" / "task-template"
     now = datetime.now(KOREA_TIMEZONE)
     try:
-        if re.fullmatch(SLUG_PATTERN, task_slug) is None:
+        if task_slug is not None and re.fullmatch(SLUG_PATTERN, task_slug) is None:
             raise TaskCreationError(detail=f"invalid task slug: {task_slug}")
         placement = resolve_placement(
             run_dir=Path(os.path.abspath(run_dir or Path.cwd())),
@@ -943,7 +994,6 @@ def main(
             )
         values = TaskArguments(
             task_name=task_name,
-            task_slug=task_slug,
             task_summary=task_summary,
             start_name=start_name,
             reference_paths=reference_paths,
@@ -973,7 +1023,6 @@ def main(
     report = {
         "status": "created",
         **placement.to_json(),
-        "slug": values.task_slug,
         "start_date": korean_now.strftime("%Y-%m-%d"),
         "baseline_datetime": korean_now.strftime("%Y-%m-%d %H:%M"),
         "documents": list(DOCUMENT_PATHS),

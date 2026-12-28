@@ -15,7 +15,6 @@ generator = load_generator_module()
 NOW = datetime(2026, 10, 25, 16, 30, tzinfo=timezone.utc)
 VALUES = generator.TaskArguments(
     task_name="로그 레벨 조정",
-    task_slug="log-level",
     task_summary="로그 레벨 기준을 정리한다.",
     start_name="홍길동",
     reference_paths="`src/`",

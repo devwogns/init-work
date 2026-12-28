@@ -232,3 +232,24 @@ def test_probe_repository_rejects_bare_repository_even_when_git_refuses_it(
         with pytest.raises(generator.TaskCreationError):
             generator.probe_repository(directory)
 
+
+@pytest.mark.parametrize(
+    ("branch", "expected"),
+    [
+        ("docs/singo-flow", "singo-flow"),
+        ("docs/261222-pol-sr-analyze", "pol-sr-analyze"),
+        ("feature/2026-12-22-Team_Dashboard", "team-dashboard"),
+        ("log-level", "log-level"),
+        ("main", None),
+        ("Master", None),
+        ("작업/신고-흐름", None),
+        (None, None),
+    ],
+)
+def test_branch_slug_takes_the_topic_from_the_last_branch_segment(
+    branch: str | None,
+    expected: str | None,
+) -> None:
+    # Given / When / Then: trunk names and unusable names give no slug.
+    assert generator.branch_slug(branch) == expected
+

@@ -116,7 +116,7 @@ def write_token_template(template: Path) -> Path:
 @dataclass(frozen=True, slots=True)
 class GeneratorInputs:
     task_name: str = "프로젝트 문서 정리"
-    task_slug: str = "documentation"
+    task_slug: str | None = "documentation"
     task_summary: str = "프로젝트 문서의 구조를 정리하고 참조 경로를 명확히 한다."
     start_name: str = "홍길동"
     reference_paths: str = "`docs/`, `src/`"
@@ -147,7 +147,9 @@ def plan_generator(
     inputs: GeneratorInputs = DEFAULT_INPUTS,
     target: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    arguments = ["--plan", "--run-dir", str(run_dir), "--task-slug", inputs.task_slug]
+    arguments = ["--plan", "--run-dir", str(run_dir)]
+    if inputs.task_slug is not None:
+        arguments += ["--task-slug", inputs.task_slug]
     if target is not None:
         arguments += ["--target", target]
     return _invoke(arguments, environment)
@@ -175,8 +177,6 @@ def run_generator(
         str(template_dir),
         "--task-name",
         inputs.task_name,
-        "--task-slug",
-        inputs.task_slug,
         "--task-summary",
         inputs.task_summary,
         "--start-name",
@@ -186,6 +186,8 @@ def run_generator(
         "--additional-edit-scope",
         inputs.additional_edit_scope,
     ]
+    if inputs.task_slug is not None:
+        arguments += ["--task-slug", inputs.task_slug]
     if confirm is not None:
         arguments += ["--confirm", confirm]
     if target is not None:

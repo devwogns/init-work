@@ -24,7 +24,7 @@ def resolve(
     home: Path,
     *,
     target: str | None = None,
-    slug: str = "log-level",
+    slug: str | None = "log-level",
 ):
     return generator.resolve_placement(
         run_dir=run_dir,
@@ -1068,3 +1068,79 @@ def test_plan_reports_no_branch_for_detached_head(
 
     # Then: no branch name is reported.
     assert placement.branch is None
+
+
+def sub_repository_on(tmp_path: Path, environment: dict[str, str], branch: str) -> Path:
+    repo = tmp_path / "repo"
+    git_init(repo, environment)
+    (repo / "AGENTS.md").write_text("existing", encoding="utf-8")
+    subprocess.run(
+        ("git", "-C", str(repo), "symbolic-ref", "HEAD", f"refs/heads/{branch}"),
+        check=True,
+        capture_output=True,
+        env=environment,
+    )
+    return repo
+
+
+def test_auto_names_the_folder_after_the_topic_branch_when_slug_is_omitted(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository with root instructions, checked out on a topic branch.
+    repo = sub_repository_on(tmp_path, isolated_env, "docs/261222-pol-sr-analyze")
+
+    # When: auto mode plans without a slug.
+    placement = resolve(repo, Path(isolated_env["HOME"]), slug=None)
+
+    # Then: the folder takes the branch topic, and the source is reported.
+    assert placement.destination.name == "2026-10-26-pol-sr-analyze"
+    assert placement.slug == "pol-sr-analyze"
+    assert placement.slug_source == "branch"
+    assert placement.to_json()["slug_source"] == "branch"
+
+
+def test_explicit_slug_wins_over_the_branch_name(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: the same repository on a topic branch.
+    repo = sub_repository_on(tmp_path, isolated_env, "docs/singo-flow")
+
+    # When: auto mode plans with an explicit slug.
+    placement = resolve(repo, Path(isolated_env["HOME"]), slug="report-flow")
+
+    # Then: the option decides the folder name.
+    assert placement.destination.name == "2026-10-26-report-flow"
+    assert (placement.slug, placement.slug_source) == ("report-flow", "option")
+
+
+def test_auto_sub_requires_a_slug_on_a_trunk_branch(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository with root instructions on its trunk branch.
+    repo = sub_repository_on(tmp_path, isolated_env, "main")
+
+    # When / Then: planning without a slug stops and names the option to pass.
+    with pytest.raises(generator.TaskCreationError, match="--task-slug"):
+        resolve(repo, Path(isolated_env["HOME"]), slug=None)
+
+
+def test_slug_is_optional_for_global_and_manual_placements(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: an empty repository on its trunk branch.
+    home = Path(isolated_env["HOME"])
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+
+    # When: the root (auto) and a subfolder (manual) are planned without a slug.
+    root = resolve(repo, home, slug=None)
+    manual = resolve(repo, home, target="tasks/singo-flow", slug=None)
+
+    # Then: neither needs one, and no slug is reported.
+    assert (root.template, root.slug, root.slug_source) == ("global", None, None)
+    assert manual.destination == repo / "tasks" / "singo-flow"
+    assert (manual.slug, manual.slug_source) == (None, None)

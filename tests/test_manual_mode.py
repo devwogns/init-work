@@ -9,6 +9,7 @@ import pytest
 from generator_helpers import (
     BUNDLED_TEMPLATE_DIR,
     EXPECTED_CORE_PATHS,
+    GeneratorInputs,
     destination_of,
     generated_files,
     git_init,
@@ -320,3 +321,28 @@ def test_manual_rejects_tracked_local_instruction_without_changes(
     assert result.stderr.startswith("error:")
     assert "tracked" in result.stderr
     assert snapshot(repo) == before
+
+
+def test_manual_generation_needs_no_slug(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository and a manually entered task folder.
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+
+    # When: generation runs without --task-slug.
+    result = run_generator(
+        repo,
+        BUNDLED_TEMPLATE_DIR,
+        isolated_env,
+        inputs=GeneratorInputs(task_slug=None),
+        target="tasks/singo-flow",
+    )
+
+    # Then: the documents are created and no slug is reported.
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert destination_of(result) == repo / "tasks" / "singo-flow"
+    assert (report["slug"], report["slug_source"]) == (None, None)
+    assert generated_files(repo / "tasks" / "singo-flow") == EXPECTED_CORE_PATHS

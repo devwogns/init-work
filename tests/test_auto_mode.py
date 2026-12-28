@@ -312,3 +312,23 @@ def test_plan_reports_conflicts_without_changing_anything(
     assert planned.returncode == 0, planned.stderr
     assert json.loads(planned.stdout)["conflicts"] == ["README.md"]
     assert snapshot(repo) == before
+
+
+def test_auto_sub_plan_without_slug_on_trunk_names_the_option(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository with root instructions on its initial (trunk) branch.
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    (repo / "AGENTS.md").write_text("existing", encoding="utf-8")
+    before = snapshot(repo)
+
+    # When: the plan runs without --task-slug.
+    planned = plan_generator(repo, isolated_env, inputs=GeneratorInputs(task_slug=None))
+
+    # Then: it fails cleanly and tells the caller which option to pass.
+    assert planned.returncode == 1
+    assert planned.stderr.startswith("error:")
+    assert "--task-slug" in planned.stderr
+    assert snapshot(repo) == before
