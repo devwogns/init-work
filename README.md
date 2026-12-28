@@ -29,7 +29,7 @@ npx skills add https://github.com/devwogns/init-work --skill init-work --agent c
 배포한 버전은 `vX.Y.Z` 태그로 남는다(변경 내용은 `CHANGELOG.md`). 저장소 주소 대신 태그를 가리키는 주소를 넘기면 그 버전을 설치한다. `--global` 등 나머지 옵션은 위와 같다.
 
 ```text
-npx skills add https://github.com/devwogns/init-work/tree/v0.1.1 --skill init-work --agent codex claude-code --yes
+npx skills add https://github.com/devwogns/init-work/tree/v0.1.2 --skill init-work --agent codex claude-code --yes
 ```
 
 `v0.1.0`은 저장소 루트를 스킬 폴더로 쓰던 구조라 관리 저장소의 `AGENTS.md`·`CLAUDE.md`·테스트까지 함께 설치된다. `v0.1.1`부터는 `skills/init-work/`만 설치된다.
