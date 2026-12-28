@@ -1342,3 +1342,124 @@ def test_convention_ignores_workspaces_kept_in_another_repository(
     assert placement.convention.source == "default"
     assert placement.destination == repo / "docs" / "2026-10-26-log-level"
     assert placement.repo_root == repo
+
+
+@pytest.mark.parametrize(
+    ("existing", "typed"),
+    [("tasks", "task"), ("task", "tasks")],
+)
+def test_plan_warns_when_a_new_top_folder_resembles_an_existing_one(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+    existing: str,
+    typed: str,
+) -> None:
+    # Given: a repository that already has one of the two look-alike folders.
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    (repo / existing).mkdir()
+
+    # When: a path under the other spelling is entered manually.
+    placement = resolve(
+        repo,
+        Path(isolated_env["HOME"]),
+        target=f"{typed}/log-level",
+    )
+
+    # Then: the plan still succeeds and names the existing look-alike.
+    assert placement.create_dirs[0] == repo / typed
+    assert placement.similar_directories == (repo / existing,)
+    assert placement.to_json()["similar_directories"] == [str(repo / existing)]
+
+
+def test_plan_warns_when_the_existing_look_alike_is_a_link(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository whose tasks/ is a link to a folder kept elsewhere.
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    shared = tmp_path / "shared-tasks"
+    shared.mkdir()
+    if not make_directory_link(repo / "tasks", shared):
+        pytest.skip("directory links are not available")
+
+    # When: task/ is typed beside it.
+    placement = resolve(
+        repo,
+        Path(isolated_env["HOME"]),
+        target="task/log-level",
+    )
+
+    # Then: the name is compared like any other folder's; the link is not entered.
+    assert placement.similar_directories == (repo / "tasks",)
+
+
+def test_plan_does_not_warn_for_unrelated_or_existing_folders(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository with tasks/ and two numbered workspaces in it, one of
+    # which keeps an evidences/ folder.
+    home = Path(isolated_env["HOME"])
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    (repo / "tasks" / "w22-login" / "evidences").mkdir(parents=True)
+    (repo / "tasks" / "w23-login").mkdir()
+
+    # When: an unrelated new top folder, a new sibling, and an existing folder are planned.
+    unrelated = resolve(repo, home, target="notes/log-level")
+    sibling = resolve(repo, home, target="tasks/w24-login")
+    existing = resolve(repo, home, target="tasks/w22-login")
+
+    # Then: none of them is treated as a typo. In the existing folder the only
+    # folder to create is evidence/, a name the template fixes and nobody typed.
+    assert unrelated.similar_directories == ()
+    assert sibling.similar_directories == ()
+    assert existing.create_dirs == (repo / "tasks" / "w22-login" / "evidence",)
+    assert existing.similar_directories == ()
+
+
+def test_fingerprint_tracks_look_alike_and_ignored_document_warnings(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: an approved plan for a new top folder in a clean repository.
+    home = Path(isolated_env["HOME"])
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    approved = resolve(repo, home, target="task/log-level")
+
+    # When: a look-alike folder appears, then a rule that ignores a committed document.
+    (repo / "tasks").mkdir()
+    look_alike = resolve(repo, home, target="task/log-level")
+    (repo / ".gitignore").write_text("ROADMAP.md\n", encoding="utf-8")
+    ignored = resolve(repo, home, target="task/log-level")
+
+    # Then: each warning the user has not seen makes the approved fingerprint stale.
+    assert approved.similar_directories == ()
+    assert look_alike.similar_directories == (repo / "tasks",)
+    assert look_alike.fingerprint() != approved.fingerprint()
+    assert ignored.ignored_documents == ("ROADMAP.md",)
+    assert ignored.fingerprint() != look_alike.fingerprint()
+
+
+def test_fingerprint_tracks_nested_repository_warnings(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: an approved plan to initialize a plain folder.
+    home = Path(isolated_env["HOME"])
+    run_dir = tmp_path / "plain"
+    run_dir.mkdir()
+    approved = resolve(run_dir, home)
+
+    # When: another repository appears directly under it.
+    git_init(run_dir / "inner", isolated_env)
+    changed = resolve(run_dir, home)
+
+    # Then: the side effects are the same, but the approval no longer covers the plan.
+    assert approved.nested_repositories == ()
+    assert changed.nested_repositories == (run_dir / "inner",)
+    assert changed.create_dirs == approved.create_dirs
+    assert changed.fingerprint() != approved.fingerprint()

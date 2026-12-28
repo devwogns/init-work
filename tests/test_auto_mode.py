@@ -359,3 +359,29 @@ def test_auto_generates_next_to_existing_task_folders(
     assert "/tasks/documentation/AGENTS.md" in exclude
     assert not (repo / "docs").exists()
     assert json.loads(result.stdout)["convention"]["source"] == "existing"
+
+
+def test_generation_refuses_a_plan_confirmed_before_a_new_warning(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a plan confirmed for an empty repository, with no warning to show.
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    planned = json.loads(plan_generator(repo, isolated_env).stdout)
+    assert planned["ignored_documents"] == []
+
+    # When: a rule that ignores a committed document appears before generation.
+    (repo / ".gitignore").write_text("ROADMAP.md\n", encoding="utf-8")
+    before = snapshot(repo)
+    result = run_generator(
+        repo,
+        BUNDLED_TEMPLATE_DIR,
+        isolated_env,
+        confirm=planned["fingerprint"],
+    )
+
+    # Then: generation stops before any side effect, because that warning was never confirmed.
+    assert result.returncode != 0
+    assert "placement changed since confirmation" in result.stderr
+    assert snapshot(repo) == before

@@ -316,6 +316,25 @@ def _subfolders(directory: Path) -> list[Path]:
     return folders
 
 
+def _similar_siblings(parent: Path, name: str) -> tuple[Path, ...]:
+    # A new top folder that differs from an existing one only by letter case or a
+    # trailing "s" (task/ beside tasks/) is far more often a typo than a choice.
+    # Only names are compared and nothing is entered, so a folder that is a link
+    # or hidden counts like any other.
+    wanted = name.casefold()
+    try:
+        siblings = sorted(parent.iterdir())
+    except OSError:
+        return ()
+    return tuple(
+        sibling
+        for sibling in siblings
+        if sibling.name != name
+        and sibling.name.casefold() in (wanted, wanted + "s", wanted.removesuffix("s"))
+        and sibling.is_dir()
+    )
+
+
 def _is_workspace(folder: Path) -> bool:
     return all((folder / marker).is_file() for marker in WORKSPACE_MARKERS)
 
@@ -390,8 +409,12 @@ class Placement:
     slug: str | None
     slug_source: SlugSource | None
     convention: Convention | None
+    similar_directories: tuple[Path, ...]
 
     def fingerprint(self) -> str:
+        # Covers what the user approved: every side effect, then every warning
+        # shown with it. conflicts stay out: generation refuses them outright,
+        # and clearing one must not void the approval.
         material = json.dumps(
             [
                 str(self.destination),
@@ -402,6 +425,9 @@ class Placement:
                 [str(path) for path in self.create_dirs],
                 None if self.exclude_file is None else str(self.exclude_file),
                 list(self.exclude_rules),
+                [str(path) for path in self.nested_repositories],
+                list(self.ignored_documents),
+                [str(path) for path in self.similar_directories],
             ],
             ensure_ascii=False,
         )
@@ -428,6 +454,7 @@ class Placement:
             "convention": (
                 None if self.convention is None else self.convention.to_json()
             ),
+            "similar_directories": [str(path) for path in self.similar_directories],
             "fingerprint": self.fingerprint(),
         }
 
@@ -791,6 +818,9 @@ def _assemble_placement(
         slug=slug,
         slug_source=slug_source,
         convention=convention,
+        similar_directories=(
+            _similar_siblings(anchor, missing[0]) if missing else ()
+        ),
     )
 
 

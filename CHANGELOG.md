@@ -9,10 +9,12 @@
 - `--plan` 결과에 `conflicts`를 추가했다. 생성 위치에 7개 문서 중 이미 있는 것과 실제 폴더가 아닌 `evidence`를 승인 전에 알려, 승인 뒤 생성 단계에서 처음 중지되는 일을 없앤다. `evidence`가 파일이나 링크이면 그 아래는 살피지 않는다. `fingerprint`에는 포함하지 않는다.
 - `--plan` 결과에 현재 브랜치(`branch`)와 Git 사용자 이름(`git_user_name`)을 추가했다. 둘 다 `fingerprint`에는 포함하지 않는다.
 - `--task-slug`를 생략할 수 있다. 자동 서브용 폴더 이름은 현재 브랜치의 마지막 마디에서 유도하고(`docs/singo-flow` → `singo-flow`, 앞의 날짜·숫자 접두는 뗀다), 직접 입력과 전역용에는 슬러그가 필요 없다. 기본 브랜치처럼 유도할 수 없으면 `task slug is required` 오류로 알린다. 결과에 `slug`와 `slug_source`를 싣는다.
+- `--plan` 결과에 `similar_directories`를 추가했다. 생성 위치까지의 경로에서 새로 만들 첫 폴더가 기존 폴더와 대소문자나 끝의 `s`만 다르면(`task/`와 `tasks/`) 그 기존 폴더를 알린다.
 
 ### 변경
 
 - 자동 서브용 위치가 저장소의 기존 관례를 따른다. `PROGRESS.md`·`ROADMAP.md`·`decisions.md`를 가진 작업 폴더가 가장 많은 폴더가 하나 있으면 그 옆에 같은 이름 방식(날짜 접두 유무)으로 만들고, 그런 폴더가 없거나 여러 폴더가 동률이면 이전처럼 `docs/YYYY-MM-DD-<slug>/`를 쓴다. 판정 근거는 `--plan` 결과의 `convention`으로 알린다. 자기 `.git`을 가진 다른 저장소(중첩 저장소·서브모듈)는 세지 않는다. 그렇게 정한 위치가 이미 다른 Git 저장소의 루트이거나 링크이면 그곳에 만들지 않고 오류로 중지한다.
+- `fingerprint`가 부수 효과와 함께 경고(`nested_repositories`·`ignored_documents`·`similar_directories`)도 담는다. 승인한 뒤 새 경고가 생기면 생성 단계가 `placement changed since confirmation`으로 중지한다. `conflicts`는 생성 단계가 직접 막으므로 담지 않는다.
 
 ## [0.1.1] - 2026-10-27
 
