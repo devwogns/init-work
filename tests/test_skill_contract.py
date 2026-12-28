@@ -79,6 +79,8 @@ def test_skill_keeps_path_roles_file_moves_and_approval_explicit() -> None:
         "covers every side effect and every warning",
         "is already the root of another Git repository or is a link",
         "another Git repository (it has its own `.git`) is not counted",
+        "with only that folder name replaced",
+        "never the destination itself",
     ):
         assert marker in SKILL, marker
 
