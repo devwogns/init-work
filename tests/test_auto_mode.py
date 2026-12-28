@@ -331,6 +331,7 @@ def test_auto_sub_plan_without_slug_on_trunk_names_the_option(
     assert planned.returncode == 1
     assert planned.stderr.startswith("error:")
     assert "--task-slug" in planned.stderr
+    assert "task slug is required" in planned.stderr
     assert snapshot(repo) == before
 
 

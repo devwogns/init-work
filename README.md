@@ -152,7 +152,7 @@ $init-work
 
 | 값 | 생성 규칙 |
 |---|---|
-| `TASK_SLUG` | 자동 서브용 폴더 이름에만 쓴다. 기본은 현재 브랜치의 마지막 마디(`docs/singo-flow` → `singo-flow`, 앞의 날짜·숫자 접두는 뗀다). 기본 브랜치(`main`·`master` 등)이거나 브랜치 이름에서 얻을 수 없을 때만 만든다: 핵심 주제를 영어 1~2단어로 표현한 소문자 kebab-case. 주제 구분에 꼭 필요할 때만 3단어 사용. 전체 작업명 번역과 일반적인 작업 동사(`organize`, `improve`, `implement`)는 생략 |
+| `TASK_SLUG` | 자동 서브용 폴더 이름에만 쓴다. 기본은 현재 브랜치의 마지막 마디(`docs/singo-flow` → `singo-flow`, 앞의 날짜 접두(`YYYY-MM-DD-` 또는 6~8자리 숫자)는 뗀다). 기본 브랜치(`main`·`master` 등)이거나 브랜치 이름에서 얻을 수 없을 때만 만든다: 핵심 주제를 영어 1~2단어로 표현한 소문자 kebab-case. 주제 구분에 꼭 필요할 때만 3단어 사용. 전체 작업명 번역과 일반적인 작업 동사(`organize`, `improve`, `implement`)는 생략 |
 | `TASK_SUMMARY` | 작업 내용과 기대 결과를 설명하는 한국어 1~2문장 |
 | `START_DATE` | 한국 현지 날짜 `YYYY-MM-DD` |
 | `BASELINE_DATETIME` | 한국 현지 시각 `YYYY-MM-DD HH:mm` |

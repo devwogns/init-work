@@ -1346,7 +1346,7 @@ def test_convention_ignores_workspaces_kept_in_another_repository(
 
 @pytest.mark.parametrize(
     ("existing", "typed"),
-    [("tasks", "task"), ("task", "tasks")],
+    [("tasks", "task"), ("task", "tasks"), ("Tasks", "task")],
 )
 def test_plan_warns_when_a_new_top_folder_resembles_an_existing_one(
     tmp_path: Path,
@@ -1463,3 +1463,72 @@ def test_fingerprint_tracks_nested_repository_warnings(
     assert changed.nested_repositories == (run_dir / "inner",)
     assert changed.create_dirs == approved.create_dirs
     assert changed.fingerprint() != approved.fingerprint()
+
+
+def test_auto_does_not_count_workspaces_behind_a_linked_folder(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository without workspaces of its own, and a root-level link to
+    # a folder of another repository that holds two.
+    repo = sub_repository_on(tmp_path, isolated_env, "docs/log-level")
+    other = tmp_path / "other"
+    git_init(other, isolated_env)
+    make_workspace(other / "notes" / "token-refresh")
+    make_workspace(other / "notes" / "redis-sentinel")
+    if not make_directory_link(repo / "shared", other / "notes"):
+        pytest.skip("directory links are not available")
+
+    # When: auto mode plans a new task.
+    placement = resolve(repo, Path(isolated_env["HOME"]), slug=None)
+
+    # Then: the linked folder sets no convention, and the task stays in this repository.
+    assert placement.convention.source == "default"
+    assert placement.destination == repo / "docs" / "2026-10-26-log-level"
+    assert placement.repo_root == repo
+
+
+def test_auto_does_not_count_a_linked_workspace(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: tasks/ and work/ each hold one real workspace, and work/ also holds a
+    # link to a workspace kept outside the repository.
+    repo = sub_repository_on(tmp_path, isolated_env, "docs/log-level")
+    make_workspace(repo / "tasks" / "token-refresh")
+    make_workspace(repo / "work" / "redis-sentinel")
+    outside = make_workspace(tmp_path / "outside")
+    if not make_directory_link(repo / "work" / "shared", outside):
+        pytest.skip("directory links are not available")
+
+    # When: auto mode plans a new task.
+    placement = resolve(repo, Path(isolated_env["HOME"]), slug=None)
+
+    # Then: the link does not count, so the two folders are tied.
+    assert placement.convention.source == "tie"
+    assert placement.convention.candidates == ("tasks", "work")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs POSIX permission bits")
+def test_auto_scan_skips_a_folder_it_cannot_read(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository with one workspace in tasks/ and a data folder, two
+    # levels down, that this user cannot search.
+    if os.geteuid() == 0:
+        pytest.skip("root can read every folder")
+    repo = sub_repository_on(tmp_path, isolated_env, "docs/log-level")
+    make_workspace(repo / "tasks" / "token-refresh")
+    unreadable = repo / "data" / "postgres"
+    unreadable.mkdir(parents=True)
+    unreadable.chmod(0o000)
+
+    # When: auto mode plans a new task.
+    try:
+        placement = resolve(repo, Path(isolated_env["HOME"]), slug=None)
+    finally:
+        unreadable.chmod(0o700)
+
+    # Then: the plan succeeds and follows the workspace it can read.
+    assert placement.destination == repo / "tasks" / "log-level"

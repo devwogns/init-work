@@ -252,4 +252,3 @@ def test_branch_slug_takes_the_topic_from_the_last_branch_segment(
 ) -> None:
     # Given / When / Then: trunk names and unusable names give no slug.
     assert generator.branch_slug(branch) == expected
-

@@ -331,12 +331,14 @@ def _similar_siblings(parent: Path, name: str) -> tuple[Path, ...]:
         for sibling in siblings
         if sibling.name != name
         and sibling.name.casefold() in (wanted, wanted + "s", wanted.removesuffix("s"))
-        and sibling.is_dir()
+        and os.path.isdir(sibling)
     )
 
 
 def _is_workspace(folder: Path) -> bool:
-    return all((folder / marker).is_file() for marker in WORKSPACE_MARKERS)
+    # os.path.isfile, not Path.is_file: before Python 3.14 the pathlib call raises
+    # for a folder the user cannot search, and this scan must never fail a plan.
+    return all(os.path.isfile(folder / marker) for marker in WORKSPACE_MARKERS)
 
 
 def _has_git_metadata(folder: Path) -> bool:
@@ -414,7 +416,8 @@ class Placement:
     def fingerprint(self) -> str:
         # Covers what the user approved: every side effect, then every warning
         # shown with it. conflicts stay out: generation refuses them outright,
-        # and clearing one must not void the approval.
+        # and moving a conflicting document away must not void the approval.
+        # (Clearing a blocked evidence does change it: evidence joins create_dirs.)
         material = json.dumps(
             [
                 str(self.destination),
