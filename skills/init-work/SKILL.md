@@ -9,25 +9,32 @@ metadata:
 
 ## Overview
 
-Create one initialized seven-document task workspace from the bundled template. The user chooses the output location automatically or by entering a path, and the location decides the template: **global** (official project instructions at a Git repository root) or **sub** (a task folder inside a repository with local-only instructions). Collect only information that cannot be derived reliably; generate all remaining values without asking the user.
+Create one initialized seven-document task workspace from the bundled template. The generator proposes a location and the user accepts it or enters another path. The location decides the template: **global** (official project instructions at a Git repository root) or **sub** (a task folder inside a repository with local-only instructions). Collect only information that cannot be derived reliably; derive or default every other value and show it once in the final confirmation.
 
 ## Conversation contract
 
 Reuse answers already supplied in the user's request or this task's conversation. Ask only for missing values, one question per turn, in this order:
 
-0. Path mode: “저장 경로를 자동으로 정할까요, 직접 입력할까요?” When the user chooses manual input, ask next: “작업 문서를 만들 경로를 입력해주세요. 예: `C:/Path/project`”
 1. `TASK_NAME`: “작업 이름은 무엇인가요?”
-2. `START_NAME`: “착수자 이름은 무엇인가요? 없으면 ‘없음’이라고 답해주세요.”
+2. Location: run the placement plan (below) in auto mode, then ask “`<destination>`에 <전역용|서브용>으로 만들까요? 다른 위치에 만들려면 경로를 입력해주세요. 예: `C:/Path/project`” An answer that gives a path to create in is manual input: plan again with `--target`. When the request already said where to create the workspace (“`task/branch-cleanup`에 만들어줘”), do not ask; plan that path with `--target`. A path the request mentions for any other purpose, such as material to read or a folder to edit, is not a location: keep it for question 3 and still ask this question. When a path's role is unclear, ask this question.
 3. `REFERENCE_PATHS_OR_NONE`: “조사하거나 참조할 경로가 있나요? 없으면 ‘없음’이라고 답해주세요.”
-4. `ADDITIONAL_EDIT_SCOPE_OR_NONE`: “작업 폴더 밖에서 추가로 편집을 허용할 경로가 있나요? 없으면 ‘없음’이라고 답해주세요.” Ask this only when the plan's `template` is `sub`. For `global`, the work folder is the whole repository: do not ask, and pass `없음`.
 
-Run the placement plan (below) as soon as `TASK_SLUG` can be derived, so the template is known before question 4. Once the values are known, ask one additional summary question only when the supplied context does not reveal both the intended work and expected outcome: “이 작업의 목적과 기대 결과를 한 문장으로 설명해주세요.” If all values and the purpose are already clear, proceed to the final confirmation. Never skip the final confirmation, even when the request supplied every value. Do not ask the user for the slug, dates, or a summary that can be derived confidently. Treat explicit “없음” as an answer; do not infer additional edit permission from reference paths or from silence.
+Once the values are known, ask one additional summary question only when the supplied context does not reveal both the intended work and expected outcome: “이 작업의 목적과 기대 결과를 한 문장으로 설명해주세요.” Then show the final confirmation. Never skip the final confirmation, even when the request supplied every value.
+
+These values are not asked. Use what the request supplied, otherwise the default, and show them in the final confirmation where the user can change them:
+
+| Value | Default |
+|---|---|
+| `START_NAME` | The plan's `git_user_name`; `없음` when it is null. |
+| `ADDITIONAL_EDIT_SCOPE_OR_NONE` | `없음`. Shown for `sub` only. For `global` the work folder is the whole repository: always pass `없음`. |
+
+Do not ask the user for the slug, dates, or a summary that can be derived confidently. Treat explicit “없음” as an answer. Reference paths and silence never grant additional edit permission: the default grants none.
 
 ## Derived values
 
 | Value | Rule |
 |---|---|
-| `TASK_SLUG` | Name the core topic with 1–2 English keywords, such as `log-level`; use a third keyword only when needed to distinguish the topic. Omit generic action words (`organize`, `improve`, `implement`) and incidental details rather than translating the full task name. Use lowercase ASCII kebab-case matching `^[a-z0-9]+(?:-[a-z0-9]+)*$`; keep the full meaning in `TASK_NAME` and `TASK_SUMMARY`. |
+| `TASK_SLUG` | Omit `--task-slug` by default: an auto-mode folder is named after the last segment of the current branch (`docs/singo-flow` becomes `singo-flow`), and a manually entered path needs no slug. Derive one only when the plan fails with `task slug is required`: name the core topic with 1–2 English keywords, such as `log-level`; use a third keyword only when needed to distinguish the topic. Omit generic action words (`organize`, `improve`, `implement`) and incidental details rather than translating the full task name. Use lowercase ASCII kebab-case matching `^[a-z0-9]+(?:-[a-z0-9]+)*$`; keep the full meaning in `TASK_NAME` and `TASK_SUMMARY`. |
 | `TASK_SUMMARY` | Write one or two Korean sentences describing the work and expected outcome, using the clarification answer only when one was requested. |
 | `START_DATE` | Generated by the script from Korean local time as `YYYY-MM-DD`. |
 | `BASELINE_DATETIME` | Generated by the script from Korean local time as `YYYY-MM-DD HH:mm`, without an offset suffix. |
@@ -38,51 +45,76 @@ Normalize an empty or whitespace-only answer, `none`, or `없음` to `없음` fo
 
 ## Plan the placement
 
-Resolve `<skill-dir>` as the absolute directory containing this loaded `SKILL.md`, whether installed locally or globally. Resolve `<run-dir>` as the agent session's working directory (where the user opened the agent), even if a shell later changed directories. Check that Git, `uv`, and the bundled script and template are available; report anything missing before generating files. Then run, adding `--target` only in manual mode:
+Resolve `<skill-dir>` as the absolute directory containing this loaded `SKILL.md`, whether installed locally or globally. Resolve `<run-dir>` as the agent session's working directory (where the user opened the agent), even if a shell later changed directories. Check that Git, `uv`, and the bundled script and template are available; report anything missing before generating files. Then run, adding `--target` only in manual mode and `--task-slug` only after a plan asked for it:
 
 ```text
-uv run "<skill-dir>/scripts/create_task.py" --plan --run-dir "<run-dir>" --task-slug <TASK_SLUG> --target <PATH_AS_TYPED>
+uv run "<skill-dir>/scripts/create_task.py" --plan --run-dir "<run-dir>" --target <PATH_AS_TYPED> --task-slug <TASK_SLUG>
 ```
 
 Pass the manual path exactly as the user typed it. The script strips surrounding quotes, accepts `\` and `/`, expands `~`, never expands environment variables, and resolves relative paths against `<run-dir>`. `--plan` changes nothing and prints UTF-8 JSON. If PowerShell shows non-ASCII text garbled, set `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` and rerun.
 
 | Mode | Condition | Destination | Template |
 |---|---|---|---|
-| auto | The run directory's repository root has `CLAUDE.md` or `AGENTS.md` | `<root>/docs/YYYY-MM-DD-<slug>/` | `sub` |
+| auto | The run directory's repository root has `CLAUDE.md` or `AGENTS.md`, and one folder already holds the most task workspaces | `<root>/<that folder>/<slug>/`, date-prefixed when most of its workspaces are | `sub` |
+| auto | The root has `CLAUDE.md` or `AGENTS.md`, and no folder holds a task workspace, or two folders tie | `<root>/docs/YYYY-MM-DD-<slug>/` | `sub` |
 | auto | The root has neither file | `<root>/` | `global` |
 | auto | The run directory is not in a Git repository | `<run-dir>` after `git init` | `global` |
 | manual | The path is a repository root | the path | `global` |
 | manual | The path is inside a repository (created if missing) | the path | `sub` |
 | manual | The path is outside any repository (created if missing) | the path after `git init` | `global` |
 
-The plan JSON contains `mode`, `destination`, `repo_root`, `template`, `work_folder`, `git_init`, `create_dirs`, `exclude_file`, `exclude_rules`, `nested_repositories`, `ignored_documents`, and `fingerprint`. If `--plan` fails (an existing file, a path below a file, a `.git` path, the home folder or a drive root as a project root, or a Git error), nothing changed: report the error and ask for another path.
+A task workspace is a folder two levels below the root (`<root>/<folder>/<workspace>/`) that holds `PROGRESS.md`, `ROADMAP.md`, and `decisions.md`. A folder that is another Git repository (it has its own `.git`) is not counted, either as `<folder>` or as `<workspace>`.
+
+The plan JSON contains `mode`, `destination`, `repo_root`, `template`, `work_folder`, `git_init`, `create_dirs`, `exclude_file`, `exclude_rules`, `nested_repositories`, `ignored_documents`, `conflicts`, `branch`, `git_user_name`, `slug`, `slug_source`, `convention`, `similar_directories`, and `fingerprint`. If `--plan` fails (an existing file, a path below a file, a `.git` path, the home folder or a drive root as a project root, an automatic location that is already the root of another Git repository or is a link, a missing slug, or a Git error), nothing changed: report the error and ask for another path. For `task slug is required`, derive `TASK_SLUG` and rerun instead of asking.
+
+Resolve these plan results with the user before the final confirmation:
+
+- `conflicts` is not empty: the destination already holds those documents, or an `evidence` that is not a real folder, so generation would stop. List them and name the repository they are in (`repo_root`; leave it out when `git_init` is set, because no repository exists yet): a link, a submodule, or a nested repository on the path can put them in another repository than the path suggests. Then ask how to proceed — move or rename the existing files, or enter another path. Never overwrite or delete. Move or rename only on the user's explicit answer to this question: only the files that answer names, and only to the name it gives. When the answer gives no new name, ask for one instead of choosing it. In a `sub` plan an existing `AGENTS.md` or `CLAUDE.md` is normally a local file that Git ignores by its exact path, and under a new name it is not hidden: say that it will show up in `git status`, and move it only after the user confirms. After a move, plan again with `--target` set to that plan's `destination`: the moved files may be what auto mode chose the location from, and clearing a conflict must not change it. Moved files stay where the user put them even when that plan fails or the user declines later: name them, and move them back only when asked.
+- `similar_directories` is not empty: the first new folder on the way to the destination differs from an existing folder only by letter case or a trailing `s`. Ask which one the user meant.
+- `convention.source` is `tie`: several folders hold the same number of task workspaces. Name `convention.candidates` in the location question.
 
 ## Final confirmation
 
-Immediately before generation, run `--plan` again and show the user, in Korean:
+Use the latest plan as long as the run directory, `--target`, and `--task-slug` it ran with are unchanged and no file was moved since. Do not rerun `--plan` only to refresh it: the `fingerprint` covers every side effect and every warning (`nested_repositories`, `ignored_documents`, `similar_directories`), so generation stops with `placement changed since confirmation` when any of them no longer matches what the user approved. Show the user this message, filled in from that plan:
 
-- the absolute `destination` and the template (전역용 for `global`, 서브용 for `sub`)
-- every side effect: `git_init`, each folder in `create_dirs`, and each line in `exclude_rules` with `exclude_file`
-- warnings: `nested_repositories` (other Git repositories directly under the folder that will be initialized) and `ignored_documents` (committed documents Git would ignore; `.gitignore` is never changed)
-- for `global`, when the request contained an additional edit scope, that it will not be applied
+```text
+아래 내용으로 생성할까요? 승인 전에는 아무것도 만들지 않습니다.
 
-Do not change the filesystem before the user approves. If the user declines, change nothing and ask what to change. Reuse every answer already given, re-run `--plan` for the new location, and confirm again. When the new plan's `repo_root` differs from the previous plan, ask `REFERENCE_PATHS_OR_NONE` and `ADDITIONAL_EDIT_SCOPE_OR_NONE` again, because those paths are relative to a repository. When the new template is `sub` and question 4 was never asked, ask it; when it is `global`, drop the question 4 answer.
+- 위치: <destination> (<전역용|서브용>)
+- 작업 이름: <TASK_NAME>
+- 요약: <TASK_SUMMARY>
+- 착수자: <START_NAME>
+- 참조: <REFERENCE_PATHS_OR_NONE>
+- 추가 편집 허용 경로: <ADDITIONAL_EDIT_SCOPE_OR_NONE>
+- 바뀌는 것: <git_init>, <create_dirs>, <exclude_file>에 <exclude_rules>
+- 경고: <nested_repositories>, <ignored_documents>
+
+착수자와 추가 편집 허용 경로는 기본값입니다. 바꾸려면 알려주세요.
+```
+
+- `위치` is the absolute `destination`; the template is 전역용 for `global` and 서브용 for `sub`.
+- `추가 편집 허용 경로` appears for `sub` only. For `global`, when the request contained an additional edit scope, say in its place that it will not be applied.
+- `바뀌는 것` lists every side effect: `git_init`, each folder in `create_dirs`, and each line in `exclude_rules` with `exclude_file`.
+- `경고` appears only when `nested_repositories` (other Git repositories directly under the folder that will be initialized) or `ignored_documents` (committed documents Git would ignore; `.gitignore` is never changed) is not empty.
+- The closing line names only the defaulted values that are shown.
+
+Create nothing before the user approves. The only earlier change this skill makes is the move or rename of a conflicting file that the user asked for above. If the user declines, change nothing and ask what to change. Reuse every answer already given, run `--plan` for the new location, and confirm again. When the new plan's `repo_root` differs from the previous plan, ask `REFERENCE_PATHS_OR_NONE` again and reset `ADDITIONAL_EDIT_SCOPE_OR_NONE` to `없음`, because those paths are relative to a repository. When the new template is `global`, drop any additional edit scope.
 
 ## Generate the task
 
 After approval, run with the approved plan's `fingerprint`, passing each placeholder as one shell argument using quoting appropriate to the current shell:
 
 ```text
-uv run "<skill-dir>/scripts/create_task.py" --run-dir "<run-dir>" --target <PATH_AS_TYPED> --task-name <TASK_NAME> --task-slug <TASK_SLUG> --task-summary <TASK_SUMMARY> --start-name <START_NAME> --reference-paths <REFERENCE_PATHS_OR_NONE> --additional-edit-scope <ADDITIONAL_EDIT_SCOPE_OR_NONE> --confirm <fingerprint>
+uv run "<skill-dir>/scripts/create_task.py" --run-dir "<run-dir>" --target <PATH_AS_TYPED> --task-slug <TASK_SLUG> --task-name <TASK_NAME> --task-summary <TASK_SUMMARY> --start-name <START_NAME> --reference-paths <REFERENCE_PATHS_OR_NONE> --additional-edit-scope <ADDITIONAL_EDIT_SCOPE_OR_NONE> --confirm <fingerprint>
 ```
 
-Omit `--target` in auto mode. `uv` manages Python 3.11+ and the dependencies declared in the script, and the script resolves `assets/task-template` relative to its own installation. Before any side effect the script re-judges the placement and stops when it differs from the confirmed `fingerprint`, when any of the seven documents already exists, when a parent path or `evidence` is not a real directory, or when `global` receives an additional edit scope other than `없음`. It then creates folders, runs `git init`, appends escaped exact paths for the sub `AGENTS.md` and `CLAUDE.md` to the Git-resolved `info/exclude` of the repository that actually contains the folder (nested repositories, submodules, and linked worktrees included), and writes each document only if it does not exist. It never changes `.gitignore`.
+Pass `--target` and `--task-slug` exactly as the approved plan received them: omit each one the plan did not get. `uv` manages Python 3.11+ and the dependencies declared in the script, and the script resolves `assets/task-template` relative to its own installation. Before any side effect the script re-judges the placement and its warnings and stops when they differ from the confirmed `fingerprint`, when any of the seven documents already exists, when a parent path or `evidence` is not a real directory, or when `global` receives an additional edit scope other than `없음`. It then creates folders, runs `git init`, appends escaped exact paths for the sub `AGENTS.md` and `CLAUDE.md` to the Git-resolved `info/exclude` of the repository that actually contains the folder (nested repositories, submodules, and linked worktrees included), and writes each document only if it does not exist. It never changes `.gitignore`.
 
-- `placement changed since confirmation`: re-run `--plan` and confirm the new result.
+- `placement changed since confirmation`: run `--plan` again and confirm the new result.
 - `documents already exist`: list the conflicting files from the error and ask how to proceed — move the existing files and rerun, or enter another path manually. Never overwrite and never silently choose another path, even in auto mode. A new path follows the re-entry rule above.
 - Lines starting with `created:` after an error: generation failed after side effects began. Report every listed item verbatim. Nothing is rolled back; do not delete anything.
 
-On success the script prints JSON with `status: created`. Report the destination, template, slug, `start_date`, `baseline_datetime`, and the side effects actually performed (`git_init`, `create_dirs`, `exclude_rules`). If the slug is rejected, generate a valid English slug and retry once.
+On success the script prints JSON with `status: created`. Report the destination, template, `start_date`, `baseline_datetime`, and the side effects actually performed (`git_init`, `create_dirs`, `exclude_rules`). If the slug is rejected, generate a valid English slug and retry once.
 
 `README.md` owns the shared overview, document map, team rules, and scope. `AGENTS.md` points to README; `CLAUDE.md` contains only `@AGENTS.md`. In the sub template both are local and uncommitted; in the global template both are official project instructions committed with the other five documents. `ROADMAP.md` is the briefing projection; `PROGRESS.md` is the detailed status source of truth. Keep the ROADMAP sequence table, adding a Mermaid `flowchart` with matching work IDs when branching, parallel execution, gates, or rollback paths make the flow complex. Do not add optional-module questions or generation branches.
 
@@ -92,13 +124,14 @@ The generated README defines how later work-content and subtrack additions are i
 
 ## Example
 
-`로그 레벨 조정` becomes `log-level`; `문서 구조 정리` becomes `documentation`; `사용자 인증 토큰 갱신 기능 개선` becomes `token-refresh`. References such as `docs/` and `src/` become `` `docs/`, `src/` ``. In a repository whose root has `AGENTS.md`, auto mode on 2026-10-26 places `log-level` in `docs/2026-10-26-log-level/`. If the destination already has documents, follow the conflict rule above; do not append arbitrary words, dates, or numbers automatically.
+On branch `docs/log-level`, in a repository whose root has `AGENTS.md`: when a `work` folder already holds undated task workspaces, auto mode proposes `work/log-level/`; when no folder holds one, it proposes `docs/2026-10-26-log-level/` on 2026-10-26. On a trunk branch the plan asks for a slug: `로그 레벨 조정` becomes `log-level`; `문서 구조 정리` becomes `documentation`; `사용자 인증 토큰 갱신 기능 개선` becomes `token-refresh`. References such as `docs/` and `src/` become `` `docs/`, `src/` ``. If the destination already has documents, follow the conflict rule above; do not append arbitrary words, dates, or numbers automatically.
 
 ## Common mistakes
 
 - Do not repeat answered questions or batch the remaining questions into one message.
-- Do not skip the path mode question or the final confirmation.
-- Do not ask question 4 for the global template.
+- Do not ask for the starter name, the additional edit scope, or the slug; show the defaults in the final confirmation.
+- Do not skip the final confirmation, and do not ask for approval while `conflicts` is not empty.
+- Do not use a path the request gave as reference material as the location, and do not move a file the user did not name. After a move, do not let the location change: plan the same `destination` with `--target`.
 - Do not generate without `--confirm` set to the fingerprint of the plan the user approved.
 - Do not resolve the generator path relative to the target project; use the loaded skill's directory.
 - Do not use Korean, romanized Korean, underscores, or spaces in `TASK_SLUG`.
