@@ -207,6 +207,20 @@ def probe_repository(directory: Path) -> RepositoryProbe | None:
     return RepositoryProbe(root=Path(root), prefix=prefix, exclude_file=Path(exclude_file))
 
 
+def current_branch(repo_root: Path) -> str | None:
+    head = _git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=repo_root)
+    if head.returncode != 0:
+        return None
+    return head.stdout.strip() or None
+
+
+def git_user_name(directory: Path) -> str | None:
+    name = _git("config", "--get", "user.name", cwd=directory)
+    if name.returncode != 0:
+        return None
+    return name.stdout.strip() or None
+
+
 def normalize_target(raw: str, run_dir: Path) -> Path:
     text = raw.strip()
     if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
@@ -260,6 +274,8 @@ class Placement:
     nested_repositories: tuple[Path, ...]
     ignored_documents: tuple[str, ...]
     conflicts: tuple[str, ...]
+    branch: str | None
+    git_user_name: str | None
 
     def fingerprint(self) -> str:
         material = json.dumps(
@@ -291,6 +307,8 @@ class Placement:
             "nested_repositories": [str(path) for path in self.nested_repositories],
             "ignored_documents": list(self.ignored_documents),
             "conflicts": list(self.conflicts),
+            "branch": self.branch,
+            "git_user_name": self.git_user_name,
             "fingerprint": self.fingerprint(),
         }
 
@@ -646,6 +664,8 @@ def _assemble_placement(
             committed_documents,
         ),
         conflicts=conflicts,
+        branch=None if probe is None else current_branch(probe.root),
+        git_user_name=git_user_name(anchor if probe is None else probe.root),
     )
 
 

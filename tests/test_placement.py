@@ -997,3 +997,74 @@ def test_plan_lists_only_the_link_when_evidence_is_a_link(
     # Then: the link is the conflict, and nothing behind it was reported or judged.
     assert placement.conflicts == ("evidence",)
     assert judged and not [path for path in judged if path.startswith("evidence/")]
+
+
+def test_plan_reports_branch_and_git_user_name(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository on a topic branch whose local config names the user.
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    for arguments in (
+        ("symbolic-ref", "HEAD", "refs/heads/docs/singo-flow"),
+        ("config", "user.name", "홍길동"),
+    ):
+        subprocess.run(
+            ("git", "-C", str(repo), *arguments),
+            check=True,
+            capture_output=True,
+            env=isolated_env,
+        )
+
+    # When: the placement is planned.
+    placement = resolve(repo, Path(isolated_env["HOME"]))
+
+    # Then: both values are reported for the skill to use as defaults.
+    assert placement.branch == "docs/singo-flow"
+    assert placement.git_user_name == "홍길동"
+    report = placement.to_json()
+    assert report["branch"] == "docs/singo-flow"
+    assert report["git_user_name"] == "홍길동"
+
+
+def test_plan_reports_missing_branch_and_user_name_as_none(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a plain folder, with no repository and no configured user name.
+    plain = tmp_path / "plain"
+    plain.mkdir()
+
+    # When: auto mode plans to initialize Git there.
+    placement = resolve(plain, Path(isolated_env["HOME"]))
+
+    # Then: neither value is guessed.
+    assert placement.branch is None
+    assert placement.git_user_name is None
+
+
+def test_plan_reports_no_branch_for_detached_head(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository whose HEAD is detached at its only commit.
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    for arguments in (
+        ("-c", "user.name=t", "-c", "user.email=t@example.invalid",
+         "commit", "--allow-empty", "-m", "init"),
+        ("checkout", "--detach"),
+    ):
+        subprocess.run(
+            ("git", "-C", str(repo), *arguments),
+            check=True,
+            capture_output=True,
+            env=isolated_env,
+        )
+
+    # When: the placement is planned.
+    placement = resolve(repo, Path(isolated_env["HOME"]))
+
+    # Then: no branch name is reported.
+    assert placement.branch is None
