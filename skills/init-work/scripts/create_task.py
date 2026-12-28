@@ -259,6 +259,7 @@ class Placement:
     exclude_rules: tuple[str, ...]
     nested_repositories: tuple[Path, ...]
     ignored_documents: tuple[str, ...]
+    conflicts: tuple[str, ...]
 
     def fingerprint(self) -> str:
         material = json.dumps(
@@ -289,6 +290,7 @@ class Placement:
             "exclude_rules": list(self.exclude_rules),
             "nested_repositories": [str(path) for path in self.nested_repositories],
             "ignored_documents": list(self.ignored_documents),
+            "conflicts": list(self.conflicts),
             "fingerprint": self.fingerprint(),
         }
 
@@ -523,6 +525,26 @@ def _ignored_documents(
         )
 
 
+def _conflicts(destination: Path) -> tuple[str, ...]:
+    # What create_task() refuses to write over or through: an existing document,
+    # and an evidence entry that is a file or a link rather than a real folder.
+    # Nothing is looked up through such an entry: what a link points at lies
+    # outside the destination, and moving it would not clear the conflict.
+    evidence = destination / "evidence"
+    blocked = os.path.lexists(evidence) and (
+        _is_link(evidence) or not evidence.is_dir()
+    )
+    found = [
+        relative
+        for relative in DOCUMENT_PATHS
+        if not (blocked and relative.startswith("evidence/"))
+        and os.path.lexists(destination / relative)
+    ]
+    if blocked:
+        found.append("evidence")
+    return tuple(found)
+
+
 def _assemble_placement(
     *,
     mode: PlacementMode,
@@ -598,10 +620,13 @@ def _assemble_placement(
                 if child.is_dir() and os.path.lexists(child / ".git")
             ),
         )
+    conflicts = _conflicts(destination)
     committed_documents = tuple(
         document
         for document in DOCUMENT_PATHS
-        if template == "global" or document not in LOCAL_INSTRUCTION_PATHS
+        if (template == "global" or document not in LOCAL_INSTRUCTION_PATHS)
+        # Git cannot judge a path below an evidence that is a file or a link.
+        and not ("evidence" in conflicts and document.startswith("evidence/"))
     )
     return Placement(
         mode=mode,
@@ -620,6 +645,7 @@ def _assemble_placement(
             relative_prefix,
             committed_documents,
         ),
+        conflicts=conflicts,
     )
 
 

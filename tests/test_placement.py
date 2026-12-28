@@ -894,3 +894,106 @@ def test_index_only_gitignore_elsewhere_does_not_stop_placement(
 
     # Then: Git never reads that file for the folder, so planning succeeds.
     assert placement.template == "sub"
+
+
+def test_plan_lists_existing_documents_as_conflicts(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository root that already holds two of the seven documents.
+    home = Path(isolated_env["HOME"])
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    (repo / "ROADMAP.md").write_text("keep", encoding="utf-8")
+    (repo / "README.md").write_text("keep", encoding="utf-8")
+
+    # When: auto mode plans the global placement at the root.
+    placement = resolve(repo, home)
+
+    # Then: both are reported in document order, and the plan still succeeds.
+    assert placement.conflicts == ("README.md", "ROADMAP.md")
+    assert placement.to_json()["conflicts"] == ["README.md", "ROADMAP.md"]
+
+
+def test_plan_reports_no_conflicts_for_a_clean_destination(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: an empty repository.
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+
+    # When: auto mode plans the placement.
+    placement = resolve(repo, Path(isolated_env["HOME"]))
+
+    # Then: there is nothing to resolve before generation.
+    assert placement.conflicts == ()
+
+
+def test_conflicts_do_not_change_the_fingerprint(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a plan made while a conflicting README.md existed.
+    home = Path(isolated_env["HOME"])
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    readme = repo / "README.md"
+    readme.write_text("keep", encoding="utf-8")
+    blocked = resolve(repo, home)
+
+    # When: the user moves the file away and the placement is planned again.
+    readme.unlink()
+    cleared = resolve(repo, home)
+
+    # Then: the side effects are the same, so the approved fingerprint still holds.
+    assert blocked.conflicts == ("README.md",)
+    assert cleared.conflicts == ()
+    assert blocked.fingerprint() == cleared.fingerprint()
+
+
+def test_plan_lists_an_evidence_file_as_a_conflict(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository root where evidence is a regular file, not a folder.
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    (repo / "evidence").write_text("keep", encoding="utf-8")
+
+    # When: auto mode plans the global placement at the root.
+    placement = resolve(repo, Path(isolated_env["HOME"]))
+
+    # Then: the plan names it, because generation refuses to write through it.
+    assert placement.conflicts == ("evidence",)
+
+
+def test_plan_lists_only_the_link_when_evidence_is_a_link(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given: a repository whose evidence is a link to an outside folder that
+    # holds a README.md of its own.
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "README.md").write_text("keep", encoding="utf-8")
+    if not make_directory_link(repo / "evidence", outside):
+        pytest.skip("directory links are not available")
+    judged: list[str] = []
+    is_ignored = generator._is_ignored
+
+    def record(path: str, **options: object) -> bool:
+        judged.append(path)
+        return is_ignored(path, **options)
+
+    monkeypatch.setattr(generator, "_is_ignored", record)
+
+    # When: auto mode plans the global placement at the root.
+    placement = resolve(repo, Path(isolated_env["HOME"]))
+
+    # Then: the link is the conflict, and nothing behind it was reported or judged.
+    assert placement.conflicts == ("evidence",)
+    assert judged and not [path for path in judged if path.startswith("evidence/")]

@@ -293,3 +293,22 @@ def test_auto_initializes_git_ignoring_external_git_dir(
     assert (plain / ".git").is_dir()
     assert not external.exists()
     assert generated_files(plain) == EXPECTED_CORE_PATHS
+
+
+def test_plan_reports_conflicts_without_changing_anything(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a new repository that a hosting service seeded with a README.md.
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    (repo / "README.md").write_text("# seeded by the host", encoding="utf-8")
+    before = snapshot(repo)
+
+    # When: only the plan runs.
+    planned = plan_generator(repo, isolated_env)
+
+    # Then: it succeeds, names the conflict, and leaves the tree untouched.
+    assert planned.returncode == 0, planned.stderr
+    assert json.loads(planned.stdout)["conflicts"] == ["README.md"]
+    assert snapshot(repo) == before
