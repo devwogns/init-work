@@ -79,3 +79,16 @@ def test_readme_describes_path_selection_instead_of_fixed_tasks_folder() -> None
     for marker in ("--plan", "--confirm", "--run-dir", "--target", "{{WORK_FOLDER}}"):
         assert marker in README, marker
     assert "{{TASK_SLUG}}" not in README
+
+
+def test_readme_describes_the_proposed_location_flow() -> None:
+    # Given / When / Then: the path-mode question is gone and the plan results are documented.
+    assert "저장 경로 방식(자동/직접 입력)" not in README
+    for marker in (
+        "`conflicts`",
+        "`similar_directories`",
+        "`convention`",
+        "`git_user_name`",
+        "task slug is required",
+    ):
+        assert marker in README, marker
