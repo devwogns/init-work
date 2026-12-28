@@ -332,3 +332,30 @@ def test_auto_sub_plan_without_slug_on_trunk_names_the_option(
     assert planned.stderr.startswith("error:")
     assert "--task-slug" in planned.stderr
     assert snapshot(repo) == before
+
+
+def test_auto_generates_next_to_existing_task_folders(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository with root instructions and one earlier workspace in tasks/.
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+    (repo / "AGENTS.md").write_text("existing", encoding="utf-8")
+    earlier = repo / "tasks" / "token-refresh"
+    earlier.mkdir(parents=True)
+    for marker in ("PROGRESS.md", "ROADMAP.md", "decisions.md"):
+        (earlier / marker).write_text("existing", encoding="utf-8")
+
+    # When: auto mode generates a new task.
+    result = run_generator(repo, BUNDLED_TEMPLATE_DIR, isolated_env)
+
+    # Then: it lands in tasks/<slug>/ without a date and is excluded there.
+    assert result.returncode == 0, result.stderr
+    destination = destination_of(result)
+    assert destination == repo / "tasks" / "documentation"
+    assert generated_files(destination) == EXPECTED_CORE_PATHS
+    exclude = (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+    assert "/tasks/documentation/AGENTS.md" in exclude
+    assert not (repo / "docs").exists()
+    assert json.loads(result.stdout)["convention"]["source"] == "existing"

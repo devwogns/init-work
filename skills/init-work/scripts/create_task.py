@@ -68,9 +68,15 @@ TRUNK_BRANCHES: Final = frozenset(
 )
 BRANCH_DATE_PREFIX: Final = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|\d{6,8})-")
 
+WORKSPACE_MARKERS: Final = ("PROGRESS.md", "ROADMAP.md", "decisions.md")
+DEFAULT_SUB_PARENT: Final = "docs"
+DATED_FOLDER: Final = re.compile(r"^\d{4}-\d{2}-\d{2}-")
+UNSCANNED_FOLDERS: Final = frozenset({"node_modules"})
+
 TemplateKind = Literal["global", "sub"]
 PlacementMode = Literal["auto", "manual"]
 SlugSource = Literal["option", "branch"]
+ConventionSource = Literal["existing", "default", "tie"]
 
 
 class TaskArguments(BaseModel):
@@ -274,6 +280,98 @@ def escape_exclude_rule(relative_path: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class Convention:
+    parent: str
+    dated: bool
+    source: ConventionSource
+    workspaces: int
+    candidates: tuple[str, ...]
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "parent": self.parent,
+            "dated": self.dated,
+            "source": self.source,
+            "workspaces": self.workspaces,
+            "candidates": list(self.candidates),
+        }
+
+
+def _subfolders(directory: Path) -> list[Path]:
+    # Hidden folders, dependency folders and links are never task folder parents,
+    # and following a link could leave the repository.
+    try:
+        children = sorted(directory.iterdir())
+    except OSError:
+        return []
+    folders: list[Path] = []
+    for child in children:
+        if child.name.startswith(".") or child.name in UNSCANNED_FOLDERS:
+            continue
+        try:
+            if child.is_dir() and not _is_link(child):
+                folders.append(child)
+        except OSError:
+            continue
+    return folders
+
+
+def _is_workspace(folder: Path) -> bool:
+    return all((folder / marker).is_file() for marker in WORKSPACE_MARKERS)
+
+
+def _has_git_metadata(folder: Path) -> bool:
+    # Its own .git entry makes a folder another repository (a nested repository,
+    # a submodule or a linked worktree), whatever this repository keeps around it.
+    return os.path.lexists(folder / ".git")
+
+
+def detect_convention(repo_root: Path) -> Convention:
+    # A repository that already keeps task workspaces side by side in one folder
+    # has chosen where they live and how they are named; a new one joins them.
+    # Another repository says nothing about this one: as a parent it would pull
+    # the new task into itself, and as a workspace it is a project of its own.
+    found: dict[str, tuple[int, int]] = {}
+    for parent in _subfolders(repo_root):
+        if _has_git_metadata(parent):
+            continue
+        names = [
+            child.name
+            for child in _subfolders(parent)
+            if _is_workspace(child) and not _has_git_metadata(child)
+        ]
+        if names:
+            dated = sum(1 for name in names if DATED_FOLDER.match(name))
+            found[parent.name] = (len(names), dated)
+    if not found:
+        return Convention(
+            parent=DEFAULT_SUB_PARENT,
+            dated=True,
+            source="default",
+            workspaces=0,
+            candidates=(),
+        )
+    most = max(count for count, _ in found.values())
+    leaders = tuple(sorted(name for name, (count, _) in found.items() if count == most))
+    if len(leaders) > 1:
+        return Convention(
+            parent=DEFAULT_SUB_PARENT,
+            dated=True,
+            source="tie",
+            workspaces=most,
+            candidates=leaders,
+        )
+    count, dated = found[leaders[0]]
+    return Convention(
+        parent=leaders[0],
+        dated=dated * 2 > count,
+        source="existing",
+        workspaces=count,
+        candidates=leaders,
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class Placement:
     mode: PlacementMode
     destination: Path
@@ -291,6 +389,7 @@ class Placement:
     git_user_name: str | None
     slug: str | None
     slug_source: SlugSource | None
+    convention: Convention | None
 
     def fingerprint(self) -> str:
         material = json.dumps(
@@ -326,6 +425,9 @@ class Placement:
             "git_user_name": self.git_user_name,
             "slug": self.slug,
             "slug_source": self.slug_source,
+            "convention": (
+                None if self.convention is None else self.convention.to_json()
+            ),
             "fingerprint": self.fingerprint(),
         }
 
@@ -587,6 +689,7 @@ def _assemble_placement(
     home: Path,
     slug: str | None,
     slug_source: SlugSource | None,
+    convention: Convention | None = None,
 ) -> Placement:
     anchor, missing = _existing_directory_anchor(destination)
     probe = probe_repository(anchor)
@@ -687,6 +790,7 @@ def _assemble_placement(
         git_user_name=git_user_name(anchor if probe is None else probe.root),
         slug=slug,
         slug_source=slug_source,
+        convention=convention,
     )
 
 
@@ -731,14 +835,41 @@ def resolve_placement(
                     "branch gives no usable folder name"
                 ),
             )
-        folder = f"{now.astimezone(KOREA_TIMEZONE):%Y-%m-%d}-{slug}"
-        return _assemble_placement(
+        convention = detect_convention(probe.root)
+        folder = (
+            f"{now.astimezone(KOREA_TIMEZONE):%Y-%m-%d}-{slug}"
+            if convention.dated
+            else slug
+        )
+        destination = probe.root / convention.parent / folder
+        if os.path.lexists(destination) and _is_link(destination):
+            # A link would put the documents and the exclude rules wherever it
+            # points: another folder of this repository, or another repository.
+            # Only a path the user entered goes through a link.
+            raise TaskCreationError(
+                detail=(
+                    "automatic location is a link; "
+                    f"enter a path instead: {destination}"
+                ),
+            )
+        placement = _assemble_placement(
             mode="auto",
-            destination=probe.root / "docs" / folder,
+            destination=destination,
             home=home,
             slug=slug,
             slug_source=source,
+            convention=convention,
         )
+        if placement.template != "sub":
+            # The folder already exists as the root of another repository, where
+            # this task would turn into that repository's official instructions.
+            raise TaskCreationError(
+                detail=(
+                    "automatic location is the root of another Git repository; "
+                    f"enter a path instead: {placement.destination}"
+                ),
+            )
+        return placement
     return _assemble_placement(
         mode="auto",
         destination=probe.root,

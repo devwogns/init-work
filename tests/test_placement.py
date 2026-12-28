@@ -1144,3 +1144,201 @@ def test_slug_is_optional_for_global_and_manual_placements(
     assert (root.template, root.slug, root.slug_source) == ("global", None, None)
     assert manual.destination == repo / "tasks" / "singo-flow"
     assert (manual.slug, manual.slug_source) == (None, None)
+
+
+def make_workspace(
+    folder: Path,
+    *,
+    markers: tuple[str, ...] = ("PROGRESS.md", "ROADMAP.md", "decisions.md"),
+) -> Path:
+    folder.mkdir(parents=True)
+    for marker in markers:
+        (folder / marker).write_text("existing", encoding="utf-8")
+    return folder
+
+
+def sub_repository(tmp_path: Path, environment: dict[str, str]) -> Path:
+    repo = tmp_path / "repo"
+    git_init(repo, environment)
+    (repo / "AGENTS.md").write_text("existing", encoding="utf-8")
+    return repo
+
+
+def test_auto_joins_existing_undated_task_folders(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a repository that already keeps two undated task workspaces in tasks/.
+    repo = sub_repository(tmp_path, isolated_env)
+    make_workspace(repo / "tasks" / "token-refresh")
+    make_workspace(repo / "tasks" / "redis-sentinel")
+
+    # When: auto mode plans a new task.
+    placement = resolve(repo, Path(isolated_env["HOME"]))
+
+    # Then: it goes next to them, named like them, and reports why.
+    assert placement.destination == repo / "tasks" / "log-level"
+    assert placement.template == "sub"
+    assert placement.work_folder == "`tasks/log-level/`"
+    assert placement.exclude_rules == (
+        "/tasks/log-level/AGENTS.md",
+        "/tasks/log-level/CLAUDE.md",
+    )
+    assert placement.convention == generator.Convention(
+        parent="tasks",
+        dated=False,
+        source="existing",
+        workspaces=2,
+        candidates=("tasks",),
+    )
+    assert placement.to_json()["convention"] == {
+        "parent": "tasks",
+        "dated": False,
+        "source": "existing",
+        "workspaces": 2,
+        "candidates": ["tasks"],
+    }
+
+
+def test_auto_keeps_the_date_prefix_when_most_siblings_are_dated(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: a work/ folder where two of three workspaces carry a date prefix.
+    repo = sub_repository(tmp_path, isolated_env)
+    make_workspace(repo / "work" / "2026-10-01-token-refresh")
+    make_workspace(repo / "work" / "2026-10-02-redis-sentinel")
+    make_workspace(repo / "work" / "legacy")
+
+    # When: auto mode plans a new task.
+    placement = resolve(repo, Path(isolated_env["HOME"]))
+
+    # Then: the new folder is dated too.
+    assert placement.destination == repo / "work" / "2026-10-26-log-level"
+    assert placement.convention.dated is True
+    assert placement.convention.workspaces == 3
+
+
+def test_auto_falls_back_to_docs_and_reports_tied_parents(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: task/ and tasks/ each hold one workspace.
+    repo = sub_repository(tmp_path, isolated_env)
+    make_workspace(repo / "task" / "token-refresh")
+    make_workspace(repo / "tasks" / "redis-sentinel")
+
+    # When: auto mode plans a new task.
+    placement = resolve(repo, Path(isolated_env["HOME"]))
+
+    # Then: it does not guess between them; the default applies and both are listed.
+    assert placement.destination == repo / "docs" / "2026-10-26-log-level"
+    assert placement.convention.source == "tie"
+    assert placement.convention.candidates == ("task", "tasks")
+
+
+def test_convention_ignores_incomplete_hidden_and_dependency_folders(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: look-alike folders that are not task workspaces.
+    repo = sub_repository(tmp_path, isolated_env)
+    make_workspace(repo / "notes" / "draft", markers=("PROGRESS.md", "ROADMAP.md"))
+    make_workspace(repo / ".cache" / "token-refresh")
+    make_workspace(repo / "node_modules" / "token-refresh")
+    make_workspace(repo / "deep" / "nested" / "token-refresh")
+
+    # When: the convention is detected.
+    convention = generator.detect_convention(repo)
+
+    # Then: none of them counts, so the default applies.
+    assert convention == generator.Convention(
+        parent="docs",
+        dated=True,
+        source="default",
+        workspaces=0,
+        candidates=(),
+    )
+
+
+def test_convention_is_reported_only_for_auto_sub_placements(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: an empty repository (global) and a manual subfolder (sub).
+    home = Path(isolated_env["HOME"])
+    repo = tmp_path / "repo"
+    git_init(repo, isolated_env)
+
+    # When: both are planned.
+    root = resolve(repo, home)
+    manual = resolve(repo, home, target="tasks/log-level")
+
+    # Then: neither consulted the convention.
+    assert root.convention is None
+    assert manual.convention is None
+    assert root.to_json()["convention"] is None
+
+
+def test_auto_refuses_a_location_that_is_another_repository_root(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: tasks/ holds a workspace, and tasks/log-level is already its own repository.
+    repo = sub_repository(tmp_path, isolated_env)
+    make_workspace(repo / "tasks" / "token-refresh")
+    git_init(repo / "tasks" / "log-level", isolated_env)
+
+    # When / Then: auto mode stops instead of planning a global task inside it.
+    with pytest.raises(
+        generator.TaskCreationError,
+        match="root of another Git repository",
+    ):
+        resolve(repo, Path(isolated_env["HOME"]))
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["same-repository", "another-repository"])
+def test_auto_refuses_a_location_that_is_a_link(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+    inside: bool,
+) -> None:
+    # Given: tasks/ holds a workspace, and tasks/log-level is a link to a folder
+    # of this repository or of another one.
+    repo = sub_repository(tmp_path, isolated_env)
+    make_workspace(repo / "tasks" / "token-refresh")
+    other = tmp_path / "other"
+    git_init(other, isolated_env)
+    target = repo / "src" if inside else other / "notes" / "log-level"
+    target.mkdir(parents=True)
+    if not make_directory_link(repo / "tasks" / "log-level", target):
+        pytest.skip("directory links are not available")
+
+    # When / Then: auto mode stops instead of planning through the link, which would
+    # put the documents and the exclude rules where the link points.
+    with pytest.raises(
+        generator.TaskCreationError,
+        match="automatic location is a link",
+    ):
+        resolve(repo, Path(isolated_env["HOME"]))
+
+
+def test_convention_ignores_workspaces_kept_in_another_repository(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    # Given: vendor/ is a repository of its own holding two workspaces, and
+    # projects/ holds a workspace-shaped folder that is itself a repository.
+    repo = sub_repository(tmp_path, isolated_env)
+    git_init(repo / "vendor", isolated_env)
+    make_workspace(repo / "vendor" / "token-refresh")
+    make_workspace(repo / "vendor" / "redis-sentinel")
+    git_init(make_workspace(repo / "projects" / "billing"), isolated_env)
+
+    # When: auto mode plans a new task.
+    placement = resolve(repo, Path(isolated_env["HOME"]))
+
+    # Then: neither sets the convention, and the task stays in this repository.
+    assert placement.convention.source == "default"
+    assert placement.destination == repo / "docs" / "2026-10-26-log-level"
+    assert placement.repo_root == repo
